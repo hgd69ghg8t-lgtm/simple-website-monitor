@@ -110,3 +110,25 @@ class Tests(unittest.TestCase):
             self.assertEqual(m.check(url), "online")
             self.assertEqual(seen, [None, "visit=yes"] * 2)
             self.assertEqual(m.check(url + "loop"), "could not verify (HTTP 302)")
+
+    @patch.dict(m.os.environ, MONITORED_WEBSITES="Demo https://example.com",
+                PUSHOVER_USER_KEY="mock-user", PUSHOVER_API_TOKEN="mock-token",
+                TRACE_REDIRECTS="false")
+    @patch("monitor.websites", return_value="Websites: All 7 online.")
+    @patch("monitor.urlopen")
+    @patch("monitor.notify")
+    def test_daily_php_status(self, notify, fetch, websites):
+        reply = fetch.return_value.__enter__.return_value
+        old = entry("01", "PHP 8.3.1 Released!")
+        reply.read.return_value = old.encode()
+        m.main()
+        notify.assert_called_once_with("Websites: All 7 online.\nPHP: No upcoming critical patches announced.")
+        reply.read.return_value = (entry("02", "Upcoming critical PHP security release",
+                                         "Scheduled for Thursday.") + old).encode()
+        m.main()
+        self.assertIn("Thursday", notify.call_args.args[0])
+        self.assertNotIn("No upcoming", notify.call_args.args[0])
+        reply.read.return_value = b"unexpected page"
+        m.main()
+        self.assertIn("Could not verify", notify.call_args.args[0])
+        self.assertNotIn("No upcoming", notify.call_args.args[0])

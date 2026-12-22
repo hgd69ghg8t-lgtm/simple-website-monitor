@@ -19,7 +19,8 @@ choose New repository secret for each value. Never paste these into code or issu
    Save its API Token/Key as PUSHOVER_API_TOKEN. Keep both keys private.
 4. Open Actions → Daily check → Run workflow on main. Confirm delivery.
    Without all three secrets the workflow exits without checking or sending.
-   PHP appears only for upcoming critical security releases or a failed check.
+   Each report lists upcoming critical PHP patches, confirms none were announced,
+   or says the announcement check could not be verified.
    To troubleshoot a 302, select the optional redirect diagnostic on a manual run.
    It sends a separate pass in the same notification, comparing redirects with
    and without temporary cookies. URLs omit queries and fragments.

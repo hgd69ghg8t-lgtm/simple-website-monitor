@@ -168,8 +168,7 @@ def main():
             news = php_news(response.read().decode())
     except Exception:
         news = "PHP: Could not verify upcoming critical releases."
-    if news:
-        report += "\n" + news
+    report += "\n" + (news or "PHP: No upcoming critical patches announced.")
     if os.getenv("TRACE_REDIRECTS") == "true":
         report += "\n" + diagnostics(os.environ["MONITORED_WEBSITES"])
     notify(report)
