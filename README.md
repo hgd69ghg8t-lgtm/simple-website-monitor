@@ -21,6 +21,8 @@ choose New repository secret for each value. Never paste these into code or issu
    Without all three secrets the workflow exits without checking or sending.
    Each report lists upcoming critical PHP patches, confirms none were announced,
    or says the announcement check could not be verified.
+   Expand a critical alert in Pushover to open the official PHP announcement.
+   If the article link is unavailable, the link opens PHP's news homepage.
    To troubleshoot a 302, select the optional redirect diagnostic on a manual run.
    It sends a separate pass in the same notification, comparing redirects with
    and without temporary cookies. URLs omit queries and fragments.

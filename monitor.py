@@ -73,7 +73,18 @@ def plain(fragment):
     return " ".join(html.unescape(re.sub("<[^>]+>", " ", fragment)).split())
 
 
-def php_news(page, today=None):
+def announcement_url(heading):
+    from urllib.parse import urljoin
+    match = re.search(r"""<a\b[^>]*?\shref\s*=\s*["']([^"']+)["']""", heading, re.I)
+    home = "https://www.php.net/"
+    if match:
+        url = urljoin(home, html.unescape(match[1]))
+        if re.fullmatch(r"https://(?:www\.)?php\.net/news/[a-zA-Z0-9_./-]+", url):
+            return url
+    return home
+
+
+def php_news(page, today=None, *, links=None):
     today = today or datetime.now(timezone.utc).date()
     found_release = False
     released = False
@@ -104,6 +115,8 @@ def php_news(page, today=None):
                 continue
         elif released:
             continue
+        if links is not None:
+            links.append(announcement_url(heading[1]))
         notices.append("PHP: Upcoming critical security release. " + body.split(". ")[0].rstrip(".") + ".")
     if not found_release:
         raise ValueError()
@@ -162,26 +175,38 @@ def main():
     if not all(os.getenv(key, "").strip() for key in ("MONITORED_WEBSITES", "PUSHOVER_USER_KEY", "PUSHOVER_API_TOKEN")):
         print("Waiting for repository secrets. No checks or notifications sent.")
         return
+    links = []
     report = websites(os.environ["MONITORED_WEBSITES"])
     try:
         with urlopen("https://www.php.net/", timeout=20) as response:
-            news = php_news(response.read().decode())
+            news = php_news(response.read().decode(), links=links)
     except Exception:
+        links.clear()
         news = "PHP: Could not verify upcoming critical releases."
     report += "\n" + (news or "PHP: No upcoming critical patches announced.")
     if os.getenv("TRACE_REDIRECTS") == "true":
         report += "\n" + diagnostics(os.environ["MONITORED_WEBSITES"])
-    notify(report)
+    if links:
+        for url in links[1:]:
+            report += "\n" + url
+        notify(report, url=links[0])
+    else:
+        notify(report)
 
 
-def notify(report):
+def notify(report, *, url=None):
     from urllib.parse import urlencode
-    payload = urlencode({
+    fields = {
         "token": os.environ["PUSHOVER_API_TOKEN"].strip(),
         "user": os.environ["PUSHOVER_USER_KEY"].strip(),
         "title": "Daily website and PHP check",
         "message": report if len(report) <= 1024 else report[:1021] + "...",
-    }).encode()
+    }
+    if url:
+        fields["url"] = url
+        fields["url_title"] = ("View PHP announcements" if url == "https://www.php.net/"
+                               else "Read the PHP security announcement")
+    payload = urlencode(fields).encode()
     with urlopen("https://api.pushover.net/1/messages.json", data=payload, timeout=25) as response:
         if json.load(response).get("status") != 1:
             raise ValueError()

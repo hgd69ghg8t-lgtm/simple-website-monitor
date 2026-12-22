@@ -60,6 +60,12 @@ class Tests(unittest.TestCase):
         payload = parse_qs(fetch.call_args.kwargs["data"].decode())
         self.assertEqual(payload["message"], ["Example & PHP"])
         self.assertEqual(payload["user"], ["mock-user"])
+        self.assertNotIn("url", payload)
+        url = "https://www.php.net/news/2026-01-02-1/critical-release"
+        m.notify("Critical release", url=url)
+        payload = parse_qs(fetch.call_args.kwargs["data"].decode())
+        self.assertEqual(payload["url"], [url])
+        self.assertIn("PHP", payload["url_title"][0])
         reply.read.return_value = b'{"status":0}'
         with self.assertRaises(ValueError):
             m.notify("Example")
@@ -126,9 +132,21 @@ class Tests(unittest.TestCase):
         reply.read.return_value = (entry("02", "Upcoming critical PHP security release",
                                          "Scheduled for Thursday.") + old).encode()
         m.main()
+        self.assertEqual(notify.call_args.kwargs["url"], "https://www.php.net/")
         self.assertIn("Thursday", notify.call_args.args[0])
         self.assertNotIn("No upcoming", notify.call_args.args[0])
         reply.read.return_value = b"unexpected page"
         m.main()
         self.assertIn("Could not verify", notify.call_args.args[0])
         self.assertNotIn("No upcoming", notify.call_args.args[0])
+
+    def test_announcement_link(self):
+        path = "/news/2026-01-02-1/critical-release"
+        old = entry("01", "PHP 8.3.1 Released!")
+        warning = entry("02", "Upcoming critical PHP security release")
+        for href in (path, "https://www.php.net" + path):
+            links = []
+            m.php_news(warning.replace("<a ", f'<a href="{href}" ') + old, links=links)
+            self.assertEqual(links, ["https://www.php.net" + path])
+        self.assertEqual(m.announcement_url('<a href="https://example.org/news/x">'),
+                         "https://www.php.net/")
