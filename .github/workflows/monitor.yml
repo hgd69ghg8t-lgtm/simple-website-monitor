@@ -1,6 +1,11 @@
 name: Daily check
 on:
   workflow_dispatch:
+    inputs:
+      trace:
+        description: Include private 302 diagnostics
+        type: boolean
+        default: false
   schedule:
     - cron: '0 8 * * *'
       timezone: Pacific/Auckland
@@ -18,13 +23,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: php-state.json
-          key: php-news-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: php-news-
       - name: Check and deliver privately
         env:
+          TRACE_REDIRECTS: ${{ inputs.trace }}
           MONITORED_WEBSITES: ${{ secrets.MONITORED_WEBSITES }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
           PUSHOVER_API_TOKEN: ${{ secrets.PUSHOVER_API_TOKEN }}
