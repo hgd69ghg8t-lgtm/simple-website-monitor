@@ -13,15 +13,21 @@ class Tests(unittest.TestCase):
         old = entry("01", "PHP 8.3.1 Released!")
         warning = entry("02", "Upcoming critical PHP security release", "Scheduled for Thursday.")
         fix = entry("03", "PHP 8.3.2 Released!", "This is a security release.")
-        first, ids = m.php_news(old, None)
-        self.assertIn("Update", first)
-        self.assertIn("Thursday", m.php_news(warning + old, ids)[0])
-        news, ids = m.php_news(fix + warning + old, ids)
-        self.assertIn("Security", news)
-        self.assertNotIn("Thursday", news)
-        self.assertIn("No new", m.php_news(fix + warning + old, ids)[0])
+        self.assertEqual(m.php_news(old), "")
+        self.assertIn("Thursday", m.php_news(warning + old))
+        self.assertEqual(m.php_news(fix + warning + old), "")
+        self.assertEqual(m.php_news(warning.replace("critical", "high") + old), "")
+        self.assertEqual(m.php_news(warning.replace("Thursday", "1 January 2020") + old), "")
+        self.assertIn("critical", m.php_news(warning.replace("critical", "").replace(
+            "Thursday.", "Thursday. The highest severity is CRITICAL.") + old))
         with self.assertRaises(ValueError):
-            m.php_news("unknown", ids)
+            m.php_news("unknown")
+
+    @patch("monitor.trace", side_effect=["302 to example.com/ → 302 (loop)", "200"])
+    def test_trace(self, trace):
+        result = m.diagnostics("Demo https://example.com")
+        self.assertIn("loop", result)
+        self.assertIn("With cookies: 200", result)
 
     @patch("monitor.time.sleep")
     @patch("monitor.urlopen")

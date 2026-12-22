@@ -5,12 +5,14 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+from datetime import datetime, timezone
+from http.cookiejar import CookieJar
+from urllib.request import HTTPRedirectHandler, HTTPCookieProcessor, build_opener
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-STATE = Path("php-state.json")
+
 
 
 def check(url):
@@ -69,33 +71,89 @@ def plain(fragment):
     return " ".join(html.unescape(re.sub("<[^>]+>", " ", fragment)).split())
 
 
-def php_news(page, seen):
-    ids, lines = [], []
-    latest = None
-    security_released = False
+def php_news(page, today=None):
+    today = today or datetime.now(timezone.utc).date()
+    found_release = False
+    released = False
+    notices = []
     for article in re.findall(r"<article\b.*?</article>", page, re.S | re.I):
-        heading = re.search(r'<h2[^>]*>.*?<a[^>]*id="([^"]+)"[^>]*>(.*?)</a>', article, re.S)
+        heading = re.search(r"<h2\b[^>]*>(.*?)</h2>", article, re.S | re.I)
         if not heading:
             continue
-        key, title = heading[1], plain(heading[2])
-        if not re.fullmatch(r"\d{4}-\d\d-\d\d-\d+", key):
+        title = plain(heading[1])
+        body = plain(article[heading.end():])
+        if re.search(r"PHP \d+\.\d+\.\d+\b.*Released", title, re.I):
+            found_release = True
+            if "newsentry--security" in article or re.search(
+                    r"security (release|fix|update|vulnerabilit)", body, re.I):
+                released = True
             continue
-        body = plain(article.split("</h2>")[-1])
-        if re.search("upcoming.*security|security.*upcoming", title, re.I):
-            if not security_released:
-                lines.append(title + " — " + body.split(". ")[0].rstrip(".") + ".")
-        elif re.search(r"PHP \d+\.\d+\.\d+\b.*Released", title, re.I):
-            security = "newsentry--security" in article or bool(
-                re.search(r"security (release|fix|update|vulnerabilit)", body, re.I))
-            security_released |= security
-            latest = latest or key[:10]
-            ids.append(key)
-            if (seen is None and key[:10] == latest) or (seen is not None and key not in seen):
-                lines.append(("Security: " if security else "Update: ") + title)
-    if not ids:
+        if not re.search(r"\bupcoming\b", title, re.I) or not re.search(
+                r"\bsecurity\b", title, re.I):
+            continue
+        critical = re.search(r"\bcritical\b", title, re.I) or re.search(
+            r"\b(?:highest )?severity(?: rating)?(?: is|:)?\s+critical\b", body, re.I)
+        if not critical or re.search(r"\b(?:non[- ]critical|cancelled|canceled)\b", title, re.I):
+            continue
+        date = re.search(r"\b\d{1,2} [A-Za-z]+ \d{4}\b", body)
+        if date:
+            scheduled = datetime.strptime(date[0], "%d %B %Y").date()
+            if scheduled < today or (scheduled == today and released):
+                continue
+        elif released:
+            continue
+        notices.append("PHP: Upcoming critical security release. " + body.split(". ")[0].rstrip(".") + ".")
+    if not found_release:
         raise ValueError()
-    prefix = "PHP latest: " if seen is None else "PHP: "
-    return prefix + ("\n".join(lines) if lines else "No new releases or upcoming security notices."), ids
+    return "\n".join(notices)
+
+
+def trace(url, cookies=False):
+    hops = []
+
+    class Redirects(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            target = urlsplit(newurl)
+            if target.scheme != "https":
+                hops.append(f"{code} non-HTTPS redirect")
+                return None
+            dest = target.hostname + target.path[:45]
+            if headers.get("Set-Cookie"):
+                dest += " (sets cookie)"
+            hops.append(f"{code} to {dest}")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    handlers = [Redirects()]
+    if cookies:
+        handlers.append(HTTPCookieProcessor(CookieJar()))
+    try:
+        with build_opener(*handlers).open(Request(url, headers={"User-Agent": "WebsiteMonitor/1.0"}),
+                                           timeout=10) as result:
+            end = str(result.status)
+    except HTTPError as exc:
+        end = str(exc.code)
+        if "infinite loop" in str(exc.reason):
+            end += " (loop)"
+        elif exc.code == 302 and not exc.headers.get("Location"):
+            end += " (missing destination)"
+        exc.close()
+    except Exception:
+        end = "unverified"
+    if len(hops) > 2:
+        hops = hops[:2] + [f"{len(hops)} redirects total"]
+    return " → ".join(hops + [end])
+
+
+def diagnostics(config):
+    def probe(url):
+        first = trace(url)
+        if "302" in first:
+            return urlsplit(url).hostname + ": " + first + "\nWith cookies: " + trace(url, True)
+        return ""
+    urls = [u for line in config.splitlines() for u in line.split()[1:]]
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        details = list(filter(None, pool.map(probe, urls)))
+    return "\n".join(details) or "No HTTP 302 reproduced in the diagnostic pass."
 
 
 def main():
@@ -103,16 +161,16 @@ def main():
         print("Waiting for repository secrets. No checks or notifications sent.")
         return
     report = websites(os.environ["MONITORED_WEBSITES"])
-    ids = None
     try:
-        seen = json.loads(STATE.read_text()) if STATE.exists() else None
         with urlopen("https://www.php.net/", timeout=20) as response:
-            news, ids = php_news(response.read().decode(), seen)
+            news = php_news(response.read().decode())
     except Exception:
-        news = "PHP: Could not verify announcements."
-    notify(report + "\n" + news)
-    if ids:
-        STATE.write_text(json.dumps(ids))
+        news = "PHP: Could not verify upcoming critical releases."
+    if news:
+        report += "\n" + news
+    if os.getenv("TRACE_REDIRECTS") == "true":
+        report += "\n" + diagnostics(os.environ["MONITORED_WEBSITES"])
+    notify(report)
 
 
 def notify(report):
