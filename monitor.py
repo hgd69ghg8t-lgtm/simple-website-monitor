@@ -21,8 +21,10 @@ def check(url):
         if attempt:
             time.sleep(3)
         try:
-            with urlopen(Request(url, headers={"User-Agent": "WebsiteMonitor/1.0"}),
-                         timeout=10) as response:
+            # Each attempt has its own in-memory cookies, including redirects.
+            opener = build_opener(HTTPCookieProcessor(CookieJar()))
+            request = Request(url, headers={"User-Agent": "WebsiteMonitor/1.0"})
+            with opener.open(request, timeout=10) as response:
                 if response.status == 200 and response.url.startswith("https://"):
                     return "online"
                 results.append(response.status)

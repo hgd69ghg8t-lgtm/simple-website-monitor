@@ -30,8 +30,9 @@ class Tests(unittest.TestCase):
         self.assertIn("With cookies: 200", result)
 
     @patch("monitor.time.sleep")
-    @patch("monitor.urlopen")
-    def test_retries(self, fetch, sleep):
+    @patch("monitor.build_opener")
+    def test_retries(self, factory, sleep):
+        fetch = factory.return_value.open
         url = "https://example.com"
         ok = MagicMock()
         ok.__enter__.return_value.status = 200
@@ -80,3 +81,32 @@ class Tests(unittest.TestCase):
         output.assert_not_called()
         self.assertIn("Demo", notify.call_args.args[0])
         self.assertIn("PHP: Could not verify", notify.call_args.args[0])
+
+
+    @patch("monitor.time.sleep")
+    def test_redirect_cookie_and_loop(self, sleep):
+        from email.message import Message
+        from io import BytesIO
+        from urllib.request import HTTPSHandler
+        from urllib.response import addinfourl
+
+        seen = []
+        url = "https://example.com/"
+
+        def respond(handler, request):
+            cookie = request.get_header("Cookie")
+            seen.append(cookie)
+            headers = Message()
+            status = 200 if cookie and request.full_url == url else 302
+            if status == 302:
+                headers["Set-Cookie"] = "visit=yes; Path=/; Secure"
+                headers["Location"] = request.full_url
+            response = addinfourl(BytesIO(), headers, request.full_url, status)
+            response.msg = "OK" if status == 200 else "Found"
+            return response
+
+        with patch.object(HTTPSHandler, "https_open", respond):
+            self.assertEqual(m.check(url), "online")
+            self.assertEqual(m.check(url), "online")
+            self.assertEqual(seen, [None, "visit=yes"] * 2)
+            self.assertEqual(m.check(url + "loop"), "could not verify (HTTP 302)")
